@@ -214,9 +214,9 @@ class Page:
                         if size<.001:continue
                     start=0.
                     while start<size:
-                        pos=(length+start)%26;end=min(size,start+(16-pos if pos<16 else 26-pos));end=max(end,start+.0001)
-                        if pos<16:self.line([f0+(f1-f0)*(r/size) for r in (start,end)],'#007c72',4.1)
-                        start=end
+                        pos=(length+start)%26;dash_end=min(size,start+max(.0001,16-pos if pos<16 else 26-pos))
+                        if pos<16:self.line([f0+(f1-f0)*(r/size) for r in (start,dash_end)],'#007c72',4.1)
+                        start=dash_end
                     length+=size
         if site:
             x,y=xy(site[0],site[1]);

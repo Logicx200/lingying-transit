@@ -1,7 +1,7 @@
 /* No local server, auth or API key. Only the optional public weather/map services leave this origin. */
 'use strict';
 const WebEngine=(()=>{
- const worker=new Worker('./static/engine.js?v=23'),waiting=new Map();let seq=0,roadCache,failed=false;
+ const worker=new Worker('./static/engine.js?v=231'),waiting=new Map();let seq=0,roadCache,failed=false;
  worker.onmessage=({data:{id,error,result}})=>{const p=waiting.get(id);if(!p)return;waiting.delete(id);if(error)p.reject(Error(error));else p.resolve(result)};
  worker.onerror=e=>{failed=true;for(let p of waiting.values())p.reject(Error('计算模块未能加载，请刷新或换用新版浏览器。'));waiting.clear()};
  async function request(path,d){

@@ -5,7 +5,29 @@ const {sqrt,sin,cos,asin,acos,atan2,abs,hypot,PI,floor,max,min}=Math, D=PI/180,C
 const add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]],sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]],mul=(a,b)=>[a[0]*b,a[1]*b,a[2]*b],dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],norm=a=>sqrt(dot(a,a)),unit=a=>mul(a,1/max(1e-20,norm(a))),cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],rot=(m,a)=>[m[0]*a[0]+m[1]*a[1]+m[2]*a[2],m[3]*a[0]+m[4]*a[1]+m[5]*a[2],m[6]*a[0]+m[7]*a[1]+m[8]*a[2]],clip=(v,a,b)=>min(b,max(a,v)),round=(v,d=3)=>Math.round(v*10**d)/10**d;
 const stations={},notes={CSS:[],ISS:[]},url={CSS:'https://www.cmse.gov.cn/gfgg/zgkjzgdcs/',ISS:'https://nasa-public-data.s3.amazonaws.com/iss-coords/current/ISS_OEM/ISS.OEM_J2K_EPH.txt'};
 let sky,table,regions=[],initialized=false;
-async function resource(path){const r=await fetch('../data/'+path,{cache:'no-cache'});if(!r.ok)throw Error('站点资源获取失败：'+path);return r}
+async function resource(path,tries=3){
+ const stable=path==='cn.json'||path.startsWith('elevation.');
+ for(let attempt=0;attempt<tries;attempt++){
+  try{
+   const suffix=attempt?(path.includes('?')?'&':'?')+'retry='+attempt:'';
+   const signal=typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout([15000,30000,70000][attempt]):undefined;
+   const r=await fetch('../data/'+path+suffix,{cache:stable?'default':'no-cache',signal});
+   if(!r.ok)throw Error('HTTP '+r.status);
+   const data=await r.arrayBuffer();if(!data.byteLength)throw Error('empty');
+   return {arrayBuffer:async()=>data,json:async()=>JSON.parse(new TextDecoder().decode(data))}
+  }catch(error){if(attempt+1===tries)throw Error('未能获取 '+path.split('?')[0]+'（'+error.message+'）')}
+ }
+}
+async function loadTerrain(){
+ // Published builds also serve byte-identical chunks. Retry only the missing pieces on slow connections.
+ let data;
+ try{let r=await resource('elevation.bin.gz',1);data=new Uint8Array(await r.arrayBuffer())}
+ catch{
+  const pieces=await Promise.all(Array.from({length:8},async(_,i)=>new Uint8Array(await (await resource('elevation.'+i+'.bin')).arrayBuffer())));
+  let p=0;data=new Uint8Array(pieces.reduce((s,v)=>s+v.length,0));for(const piece of pieces){data.set(piece,p);p+=piece.length}
+ }
+ Terrain.init(data[0]===31?Lib.gunzipSync(data):data)
+}
 async function unpackData(path){let a=new Uint8Array(await (await resource(path)).arrayBuffer());return a[0]===31&&a[1]===139?Lib.gunzipSync(a):a}
 function time(s){if(/^\d{4}-\d{3}T/.test(s))s=new Date(Date.UTC(+s.slice(0,4),0,+s.slice(5,8))).toISOString().slice(0,10)+s.slice(8);let a=s.replace(/Z$/,'').split('.');return Date.parse(a[0]+'Z')/1000+(a[1]?Number('0.'+a[1]):0)}
 async function orbit(k,raw,source){
@@ -42,7 +64,7 @@ function ll(p){let r=hypot(p[0],p[1]),a=atan2(A*p[2],B*r);return [atan2(p[2]+E*A
 function ecef(y,x,h){let n=A/sqrt(1-E*sin(y*D)**2);let a=vertical(y,x);return [a[0]*(n+h/1000),a[1]*(n+h/1000),a[2]*(n*(1-E)+h/1000)]}
 function hit(s,d,h){let a=A+h/1000,b=B+h/1000;let u=[s[0]/a,s[1]/a,s[2]/b],v=[d[0]/a,d[1]/a,d[2]/b];let q=dot(u,v),l=dot(v,v),det=q*q-l*(dot(u,u)-1);if(det<=0||q>=0)return null;let r=(-q-sqrt(det))/l;return {g:add(s,mul(d,r)),r}}
 function shade(s,sun){let w=unit(sub(sun,s)),e=mul(unit(s),-1),sep=atan2(norm(cross(e,w)),dot(e,w)),rs=asin(R.sun/norm(sub(sun,s))),b=unit(sub(w,mul(e,dot(w,e)))),q=6371/norm(s),v=unit(add(mul(e,-q),mul(b,sqrt(1-q*q)))),z=v[2]**2,re=1/sqrt((1-z)/(A*A)+z/(B*B)),ra=asin(re/norm(s));return sep<ra-rs?0:sep<ra+rs?1:2}
-function regionIndex(obj){for(const f of obj.features){let name=f.properties.name;if(!name)continue;const rings=[];for(const poly of f.geometry.type==='MultiPolygon'?f.geometry.coordinates:[f.geometry.coordinates]){const ring=poly[0];let l=180,r=-180,s=90,n=-90,lines=[];for(let i=0,j=ring.length-1;i<ring.length;j=i++){let [x,y]=ring[i],[u,v]=ring[j];l=min(l,x);r=max(r,x);s=min(s,y);n=max(n,y);if(v!==y)lines.push([x,y,u,v])}rings.push({l,r,s,n,lines})}regions.push({name,rings,l:min(...rings.map(o=>o.l)),r:max(...rings.map(o=>o.r)),s:min(...rings.map(o=>o.s)),n:max(...rings.map(o=>o.n))})}}
+function regionIndex(obj){regions=[];for(const f of obj.features){let name=f.properties.name;if(!name)continue;const rings=[];for(const poly of f.geometry.type==='MultiPolygon'?f.geometry.coordinates:[f.geometry.coordinates]){const ring=poly[0];let l=180,r=-180,s=90,n=-90,lines=[];for(let i=0,j=ring.length-1;i<ring.length;j=i++){let [x,y]=ring[i],[u,v]=ring[j];l=min(l,x);r=max(r,x);s=min(s,y);n=max(n,y);if(v!==y)lines.push([x,y,u,v])}rings.push({l,r,s,n,lines})}regions.push({name,rings,l:min(...rings.map(o=>o.l)),r:max(...rings.map(o=>o.r)),s:min(...rings.map(o=>o.s)),n:max(...rings.map(o=>o.n))})}}
 function province(y,x){for(const f of regions){if(y<f.s||y>f.n||x<f.l||x>f.r)continue;for(const a of f.rings){if(y<a.s||y>a.n||x<a.l||x>a.r)continue;let inside=false;for(const [u,v,i,j] of a.lines)if((v>y)!==(j>y)&&x<(i-u)*(y-v)/(j-v)+u)inside=!inside;if(inside)return f.name}}return ''}
 function center(o,k,t,burn,coarse=false){let m=frame(t),q=src(m,k),s=rot(m,o.at(t,burn)),h=0,p=hit(s,unit(sub(s,q)),h);if(!p)return null;let pos=ll(p.g);if(!coarse){for(let n=0;n<3;n++){h=Terrain.ell(...pos);s=rot(m,o.at(t-p.r/C,burn));p=hit(s,unit(sub(s,q)),h);if(!p)return null;pos=ll(p.g)}}return {...p,m,s,pos,h,q}}
 function outline(o,k,t,burn,minimum){let a=center(o,k,t,burn);if(!a||!o.valid(t-a.r/C))return null;const {g,m,s,r,pos,h,q}=a,u=unit(sub(q,g)),alt=asin(clip(dot(u,vertical(...pos)),-1,1))/D;if(alt<minimum)return null;
@@ -71,7 +93,7 @@ function detail(d,elevation,quality,alternative=null){const {lat,lon,station:k,b
 async function loadSky(){let info=await (await resource('sky.json')).json(),r=await resource('sky.bin.gz?v='+info.hash),a=new Uint8Array(await r.arrayBuffer());let hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',a))).map(v=>v.toString(16).padStart(2,'0')).join('');if(hash!==info.hash)throw Error('日月星历更新中，请稍后刷新页面。');let v=Lib.gunzipSync(a);let arr=new Float64Array(v.buffer,v.byteOffset,v.byteLength/8);sky=info;table=arr}
 async function update(k,raw){let o=await orbit(k,raw||await unpackData(k+'.oem.gz'),raw?'本地导入':'站点 OEM 快照');if(!raw&&stations[k]&&o.info.created<stations[k].info.created)throw Error('站点版本较旧，保留已导入数据。');stations[k]=o}
 const status=()=>({checks:sky.checks||{},orbits:Object.fromEntries(Object.entries(stations).map(([k,v])=>[k,v.info])),dem:Terrain.info(),demVersion:Terrain.version,notes,forecast:{},kernel:sky.kernel,eop:sky.eop,skyFrom:sky.from,skyTo:sky.to,built:sky.built,now:Date.now()/1000});
-async function run(path,d){let [cmd,k]=path.split('/');if(!initialized){await Promise.all([loadSky(),unpackData('elevation.bin.gz').then(Terrain.init),resource('cn.json').then(r=>r.json()).then(regionIndex),...['CSS','ISS'].map(k=>update(k))]);initialized=true}
+async function run(path,d){let [cmd,k]=path.split('/');if(!initialized){await Promise.all([loadSky(),loadTerrain(),resource('cn.json').then(r=>r.json()).then(regionIndex),...['CSS','ISS'].map(k=>update(k))]);initialized=true}
  if(path==='tle')return TLE.manage(d);if(path==='compare')return TLE.compare(d);
  if(path==='search')return search(d);if(path==='site')return Terrain.site(d,detail);
  if(cmd==='orbit'){if(!d?.bytes)await loadSky();await update(k,d?.bytes)}

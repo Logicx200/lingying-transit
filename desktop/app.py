@@ -187,7 +187,7 @@ from report import install_reports
 install_reports(app,[[-31.952162238024968,22.5],[74.01954331150226,180.]])
 
 if __name__=='__main__':
-    port=int(os.getenv('LINGYING_PORT','18793'));host='127.0.0.1'
+    port=int(os.getenv('LINGYING_PORT','18794'));host='127.0.0.1'
     for p in range(port,port+10):
         try:server=make_server(host,p,app,threaded=True);break
         except (OSError,SystemExit):continue

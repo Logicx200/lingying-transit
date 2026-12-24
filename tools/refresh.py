@@ -72,4 +72,6 @@ def main():
         import skyfield_data
         kernel=Path(skyfield_data.get_skyfield_data_path())/'de421.bsp'
     build(kernel,Path(args.eop or IERS_A_FILE))
+    terrain=(D/'elevation.bin.gz').read_bytes()
+    for i in range(8):install(D/f'elevation.{i}.bin',terrain[i*len(terrain)//8:(i+1)*len(terrain)//8])
 if __name__=='__main__':main()

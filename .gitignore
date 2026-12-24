@@ -12,6 +12,7 @@
 *.pem
 *.key
 *.zip
+docs/data/elevation.*.bin
 desktop/data/
 desktop/static/leaflet.*
 desktop/static/moon.jpg
