@@ -7,3 +7,4 @@ requests>=2.31,<3
 shapely>=2.0,<3
 flask>=3.0,<4
 rasterio>=1.4.4,<2
+sgp4>=2.25,<3

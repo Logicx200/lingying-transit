@@ -178,6 +178,8 @@ def weather():
     d=request.get_json();epoch=number(d['epoch'],time.time()-3600,time.time()+16*86400)
     coords=tuple((number(y,0,57),number(x,68,143)) for y,x in d['points'][:49]);return meteo(coords,round(epoch/3600)*3600,int(time.time()/1800))
 
+from comparison import install_comparison
+install_comparison(app,land,store,guard,safe_end)
 from roads import install_roads
 install_roads(app)
 from report import install_reports
@@ -185,11 +187,11 @@ from report import install_reports
 install_reports(app,[[-31.952162238024968,22.5],[74.01954331150226,180.]])
 
 if __name__=='__main__':
-    port=int(os.getenv('LINGYING_PORT','18788'));host='127.0.0.1'
+    port=int(os.getenv('LINGYING_PORT','18793'));host='127.0.0.1'
     for p in range(port,port+10):
         try:server=make_server(host,p,app,threaded=True);break
         except (OSError,SystemExit):continue
     else:raise SystemExit('端口被占用，请关闭重复运行的窗口。')
-    url=f'http://{host}:{p}/';print('\n凌影 v2.2 · 空间站凌日月工具箱  '+url+'\n请保留此窗口。退出按 Ctrl+C。',flush=True)
+    url=f'http://{host}:{p}/';print('\n凌影 v2.3 · 空间站凌日月工具箱  '+url+'\n请保留此窗口。退出按 Ctrl+C。',flush=True)
     if '--no-browser' not in sys.argv:threading.Timer(.5,lambda:webbrowser.open(url)).start()
     server.serve_forever()

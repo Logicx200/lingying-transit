@@ -12,6 +12,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'desktop'))
 from orbits import Orbit, fetch
 from iss import latest
+import elements
 checks={}
 D = root / 'docs' / 'data'
 
@@ -48,6 +49,8 @@ def build(kernel, eop_file):
     if end<now+14*86400:raise ValueError('Please update astropy-iers-data before building.')
     step=600;dates=np.arange(start-5*step,end+6*step,step,dtype=float);t=Time(dates,format='unix',scale='utc');tt=t.tt;ut=t.ut1;xp,yp=eos.pm_xy(t)
     rotation=erfa.c2t06a(tt.jd1,tt.jd2,ut.jd1,ut.jd2,xp.to_value(u.rad),yp.to_value(u.rad))
+    from frame_data import build_frames
+    build_frames(start,end,eos,D)
     chunks=[rotation.reshape(-1,9)]
     for name in ['sun','moon']:
         v=get_body(name,t,ephemeris=str(kernel)).cartesian.xyz.to_value(u.km).T
@@ -60,7 +63,10 @@ def build(kernel, eop_file):
 def main():
     p=argparse.ArgumentParser();p.add_argument('--kernel');p.add_argument('--eop');p.add_argument('--skip-oem',action='store_true');args=p.parse_args()
     if not args.skip_oem:
-        with concurrent.futures.ThreadPoolExecutor(2) as ex:results=list(ex.map(update,('ISS','CSS')))
+        with concurrent.futures.ThreadPoolExecutor(3) as ex:
+            tlejob=ex.submit(elements.build,root)
+            results=list(ex.map(update,('ISS','CSS')))
+            tlejob.result()
     if args.kernel:kernel=Path(args.kernel)
     else:
         import skyfield_data

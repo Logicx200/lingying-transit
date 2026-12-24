@@ -4,7 +4,7 @@ import gzip,shutil,sys,requests,skyfield_data,numpy as np
 from astropy_iers_data import IERS_A_FILE
 root=Path(__file__).resolve().parents[1];desk=root/'desktop';D=desk/'data';web=root/'docs';D.mkdir(exist_ok=True)
 for name in ['leaflet.css','leaflet.js','moon.jpg','regional.jpg','towns.json','logo.svg']:shutil.copyfile(web/'static'/name,desk/'static'/name)
-for name in ['cn.json','Leaflet-LICENSE.txt','main-roads.json.gz']:shutil.copyfile(web/'data'/name,D/name)
+for name in ['cn.json','Leaflet-LICENSE.txt','main-roads.json.gz','tle.json']:shutil.copyfile(web/'data'/name,D/name)
 for k in ('CSS','ISS'):
     if not (D/(k+'.oem')).exists():(D/(k+'.oem')).write_bytes(gzip.decompress((web/'data'/(k+'.oem.gz')).read_bytes()))
 shutil.copyfile(Path(skyfield_data.get_skyfield_data_path())/'de421.bsp',D/'de421.bsp');shutil.copyfile(IERS_A_FILE,D/'finals2000A.all')

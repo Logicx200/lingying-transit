@@ -27,20 +27,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Rebuild JPL / IERS table and check CSS / ISS sources
+      - name: Refresh JPL / IERS, official OEM and comparison TLE
         shell: bash
         run: |
           set -eu
           python -m pip install -q 'numpy<3' 'scipy<2' 'astropy>=6.1,<8' 'jplephem<3' 'requests<3' 'skyfield-data==7.0.0' --upgrade astropy-iers-data
           python tools/refresh.py
           mkdir -p .last-oem
-          cp docs/data/*.oem.gz .last-oem/
+          cp docs/data/*.oem.gz docs/data/tle.json .last-oem/
       - uses: actions/cache/save@v4
         with:
           path: .last-oem
           key: oem-v1-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Check static release
-        run: python tools/check.py
+      - name: Check static release and SGP4 comparison
+        run: |
+          python tools/check.py
+          node tools/test-comparison.cjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs

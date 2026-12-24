@@ -8,12 +8,12 @@ if exist ".venv\Scripts\python.exe" (
   ".venv\Scripts\python.exe" -X utf8 app.py
   goto finish
 )
-py -3.11 -X utf8 -c "import astropy,numpy,scipy,requests,flask,PIL,shapely,jplephem,erfa;from demio import HAS_GDAL;assert HAS_GDAL" >nul 2>nul
+py -3.11 -X utf8 -c "import astropy,numpy,scipy,requests,flask,PIL,shapely,jplephem,erfa;from demio import HAS_GDAL;import sgp4.api;assert HAS_GDAL" >nul 2>nul
 if not errorlevel 1 (
   py -3.11 -X utf8 app.py
   goto finish
 )
-python -X utf8 -c "import astropy,numpy,scipy,requests,flask,PIL,shapely,jplephem,erfa;from demio import HAS_GDAL;assert HAS_GDAL" >nul 2>nul
+python -X utf8 -c "import astropy,numpy,scipy,requests,flask,PIL,shapely,jplephem,erfa;from demio import HAS_GDAL;import sgp4.api;assert HAS_GDAL" >nul 2>nul
 if not errorlevel 1 (
   python -X utf8 app.py
   goto finish

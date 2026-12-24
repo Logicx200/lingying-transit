@@ -88,7 +88,7 @@ class Page:
         x,y=q;a=math.atan2(y-p[1],x-p[0]);self.poly([[x,y]]+[[x-r*math.cos(a+i*.46),y-r*math.sin(a+i*.46)] for i in [-1,1]],c)
     def header(self,sub,topright,lowright=''):
         self.rect((0,0,WIDTH,TOP),NAVY);self.rect((36,26,42,101),'#62b5e2');self.text(62,45,self.title,36,WHITE,True,maxw=1250);self.text(62,91,sub,21,'#c8dfef',maxw=1330)
-        self.text(2040,44,topright,24,WHITE,True,'r',690);self.text(2040,89,lowright or '凌影  v2.2    /    空间站凌日月工具箱',20,'#c8dfef',False,'r',640)
+        self.text(2040,44,topright,24,WHITE,True,'r',690);self.text(2040,89,lowright or '凌影  v2.3    /    空间站凌日月工具箱',20,'#c8dfef',False,'r',640)
     def footer(self,keys,right):
         self.rect((0,BOTTOM,WIDTH,HEIGHT),'#f2f6fa');self.line([(0,BOTTOM),(WIDTH,BOTTOM)],'#c5d5e1',1);x=40
         for label,col in keys:
@@ -108,7 +108,7 @@ class Page:
         return False
     def title_event(self,suffix):
         e=self.e;sim='模拟 · ' if e.get('sim') else '';w=f"{sim}{STATIONS[e['station']]}  /  {OBJECT[e['body']]}"
-        self.header(suffix,w,f"{timefmt(e['start'],'%Y-%m-%d')}    北京时间  UTC+8    /    凌影  v2.2")
+        self.header(suffix,w,f"{timefmt(e['start'],'%Y-%m-%d')}    北京时间  UTC+8    /    凌影  v2.3")
     def info(self,rows,y=230,step=78):
         for i,(label,value) in enumerate(rows):
             yy=y+i*step;self.text(1310,yy,label,21,SUB);self.text(1998,yy,value,24,INK,True,'r',460);self.line([(1310,yy+step*.49),(1998,yy+step*.49)],GRID)
@@ -198,6 +198,26 @@ class Page:
                 if not visible(x,y):continue
                 if not wx['grid']:self.circ(x,y,r,rgb_score(val),WHITE,2)
                 if self.space(x-r,y-r,2*r,2*r):self.text(x,y-1,str(val),24 if wx['grid'] else 17,INK,True,'m',halo=WHITE if wx['grid'] else None)
+        comp=q.get('comparison') if n==1 and not wx else None
+        if comp:
+            for part in comp.get('series',[]):
+                if len(part)<2:continue
+                points=project(np.asarray(part,float));length=0.
+                for f0,f1 in zip(points,points[1:]):
+                    size=float(np.linalg.norm(f1-f0))
+                    if not .001<size<1e8:continue
+                    # Clip first when drawing close-up maps, then apply consistent 16/10 px dashes.
+                    if max(abs(f0[0]),abs(f1[0]),abs(f0[1]),abs(f1[1]))>5000:
+                        seg=LineString([f0,f1]).intersection(frame)
+                        if seg.is_empty or seg.geom_type!='LineString':continue
+                        f0,f1=np.asarray(seg.coords);size=float(np.linalg.norm(f1-f0))
+                        if size<.001:continue
+                    start=0.
+                    while start<size:
+                        pos=(length+start)%26;end=min(size,start+(16-pos if pos<16 else 26-pos));end=max(end,start+.0001)
+                        if pos<16:self.line([f0+(f1-f0)*(r/size) for r in (start,end)],'#007c72',4.1)
+                        start=end
+                    length+=size
         if site:
             x,y=xy(site[0],site[1]);
             if visible(x,y):
@@ -231,6 +251,7 @@ class Page:
         else:
             if any(e['body']=='sun' and not e.get('sim') for e in events):keys.append(('凌日',ORANGE))
             if any(e['body']=='moon' and not e.get('sim') for e in events):keys.append(('凌月',BLUE))
+            if comp:keys.append(('虚线 TLE · '+timefmt(comp['epoch']),'#007c72'))
             if sim:keys.append(('调相模拟',PLUM))
             if site:keys.append(('观测机位',RED))
         if not visible_count and not wx:self.text(1040,TOP+63,'当前视域内无所选凌越带，请调整范围后重新出图',23,RED,True,'m',halo=WHITE)

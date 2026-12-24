@@ -1,0 +1,80 @@
+/* Shared desktop and Pages presentation. OEM stays the sole search and selection source. */
+'use strict';
+const Compare=(()=>{
+ const web=typeof WebEngine!=='undefined',ink='#163751',teal='#007c72',red='#b3481b',col='#067b73';
+ const overlay=L.layerGroup().addTo(map),guide=L.layerGroup().addTo(map);
+ let db=null,load=null,enabled=true,token=0,event=null,track=null,siteData=null,siteRequest=null,problem='',loading=false,siteError='';
+ const val=v=>Number.isFinite(v),distance=(x,sign=false)=>!val(x)?'—':(sign&&Math.abs(x)>=.0005?(x>0?'+':'−'):'')+(Math.abs(x)<1?`${Math.round(Math.abs(x)*1000)} m`:`${Math.abs(x).toFixed(2)} km`),sec=x=>val(x)?`${x>=0?'+':''}${x.toFixed(3)} s`:'—',hours=x=>(Math.abs(x)/3600).toFixed(1)+' h',dateTime=t=>`${date(t)} ${tm(t,true)}`;
+ const item=()=>db?.items?.[active?.station],manual=k=>db?.manual?.includes(k),src=k=>manual(k)?'手动导入':web?'CelesTrak · 站点快照':'CelesTrak';
+ function stale(e){return !e||!item()||Math.max(Math.abs(e.start-item().epoch),Math.abs(e.end-item().epoch))>48*3600}
+ function msg(){if(!db)return '加载 TLE…';if(db.result==='failed')return db.error||'上游失败 · 保留旧快照';if(db.cooldown)return '距上次请求未满 2 小时，使用本机缓存。';return ({same:'历元未变化',updated:'已取得新历元',older:'上游版本较旧，保留原数据',missing:'尚未取得 TLE'})[db.result]||'已读取快照'}
+ function updateButtons(){if($('tleBadge'))show('tleBadge',enabled&&!!track?.series.length&&active===event);if($('tleHead')){$('tleHead').classList.toggle('active',enabled);$('tleHead').title=enabled?'已启用 · 选带后显示 TLE 虚线':'打开两行根数与对照设置'}if($('deltaSwitch'))$('deltaSwitch').checked=enabled}
+ async function fetchState(d={action:'status'}){let p=await api('tle',d);db=p;updateButtons();return p}
+ async function init(){if(!load)load=fetchState().catch(e=>{load=null;throw e});return load}
+ function payload(){return {station:active.station,body:active.body,start:active.start,end:active.end,version:active.version,sim:active.sim,demVersion,tle:item()?.id}}
+ function clear(){token++;event=null;track=siteData=siteRequest=null;loading=false;problem=siteError='';overlay.clearLayers();guide.clearLayers();updateButtons()}
+ function refresh(){if(!active||!enabled){clear();render();return}if(event===active)return;clear();event=active;const e=event,id=token;loading=true;render();
+  (async()=>{try{await init();if(id!==token||e!==active)return;
+   if(e.sim)throw Error('当前为假设调相带。请先关闭模拟，再比较原始 OEM 与 TLE。');if(!item())throw Error('无对应 TLE，请在「TLE 对比」中检查或导入。');
+   const data=await api('compare',{...payload(),times:e.path.map(p=>p[2])});if(id!==token||e!==active)return;track=PathDelta.stats(e,data);draw();
+  }catch(err){if(id===token)problem=err.message}finally{if(id===token){loading=false;render();siteChanged()}}})();
+ }
+ function draw(){overlay.clearLayers();if(!enabled||event!==active||!track)return;for(const ll of track.series){if(ll.length<2)continue;
+   L.polyline(ll,{color:'#ffffff',weight:4.7,dashArray:'8 7',interactive:false,smoothFactor:.05,opacity:.96}).addTo(overlay);
+   L.polyline(ll,{color:col,weight:2.8,dashArray:'8 7',interactive:false,smoothFactor:.05,opacity:1}).addTo(overlay)
+  }mark();updateButtons()}
+ function mark(){guide.clearLayers();const row=track?.rows[index];if(!enabled||!active||active!==event||!row?.nearest||!['delta','band'].includes(tab))return;let a=active.path[index].slice(0,2),b=row.nearest;
+  L.polyline([a,b],{color:'#7b425a',weight:1.8,interactive:false}).addTo(guide);
+  if(tab==='delta'||map.latLngToLayerPoint(a).distanceTo(map.latLngToLayerPoint(b))>7)L.circleMarker(b,{radius:4,color:'#fff',weight:1.7,fillColor:teal,fillOpacity:1,interactive:false}).addTo(guide)
+ }
+ function set(v){enabled=v;clear();refresh();render();if(v&&tab==='delta'&&site&&!detail)ensureSite()}
+ function siteChanged(){
+  if(!active||active!==event||!enabled||!detail||!site||!track){render();return}
+  if(siteRequest===detail)return;siteData=null;siteError='';const current=detail,id=token;siteRequest=current;render();
+  api('compare',{...payload(),site:current.site}).then(v=>{if(token!==id||detail!==current)return;siteData=v.site;if(!v.site)siteError='TLE 最近点落在对照时间窗边缘，无法判断。';render()}).catch(err=>{if(token===id&&detail===current){siteError=err.message;render()}})
+ }
+ function ensureSite(){if(!site||detail||!active||!enabled||active.sim)return;const e=active,id=token,q=site,which=serial;api('site',{station:e.station,body:e.body,version:e.version,start:e.start,end:e.end,lat:q[0],lon:q[1],camera,height:manualH,demVersion,ridge:false}).then(d=>{if(token!==id||site!==q||active!==e||tab!=='delta'||which!==serial)return;detail=d;siteChanged()}).catch(err=>{if(token===id&&e===active){siteError=err.message;render()}})}
+ function compareSite(){if(!site)return '<button id="deltaSite" class="block">取此段 OEM 中心线机位对照</button>';if(siteError)return hint(esc(siteError),'warn');if(!detail||!siteData||siteRequest!==detail)return '<div class="caption">正在用相同机位、高程与时段细算…</div>';
+  const a=detail,b=siteData,hit=x=>x.duration!=null,t=x=>hit(x)?fmt(x.duration,3)+' s':'未穿盘';let note=hit(a)!==hit(b)?'两种预报对是否穿盘的判断不同，建议复核。':hit(a)?'两者均预报穿盘':'两者均未预报穿盘';
+  return `<div class="deltaTable"><b>同一机位</b><b>OEM</b><b class="tleInk">TLE</b><span>最近时刻</span><span>${tm(a.time,true)}</span><span>${tm(b.time,true)}</span><span>时长</span><span>${t(a)}</span><span>${t(b)}</span><span>偏心 / 半径</span><span>${fmt(a.offset,3)}</span><span>${fmt(b.offset,3)}</span></div>${hint(`${note}<br>最近时刻差 ${sec(b.time-a.time)}${date(b.time)!==date(a.time)?'（跨日）':''}${hit(a)&&hit(b)?'<br>入盘差 '+sec(b.enter-a.enter)+' · 出盘差 '+sec(b.exit-a.exit):''}`,hit(a)!==hit(b)?'warn':'')}`
+ }
+ function inline(){if(!$('deltaInline'))return;let content='',row=track?.rows[index];
+  if(!enabled)content='未开启';else if(problem)content=esc(problem);else if(loading||!row)content='计算中…';else if(tab==='site')content=compareSite();else content=`横向 ${distance(row.lateral)}　沿线时差 ${sec(row.lag)}${stale(active)?'<br>距根数历元超 48 h，谨慎参考':''}`;
+  html('deltaInline',`<div class="row spread"><b class="tleInk">OEM ↔ TLE</b><button class="plain" id="seeDelta">${enabled?'对照详情 →':'开启对照'}</button></div><div class="deltaBrief">${content}</div>`);on('seeDelta',()=>{if(!enabled)set(true);switchTab('delta')});
+  if(tab==='site'&&detail&&$('disk')){Draw.disk(detail,flip);if(enabled&&siteData&&siteRequest===detail)overlayDisk($('disk'))}
+ }
+ function overlayDisk(canvas){let b=siteData;if(!b||!b.track||b.offset>1.35)return;let g=canvas.getContext('2d');g.save();g.setTransform(canvas.width/320,0,0,canvas.height/320,0,0);g.beginPath();g.arc(160,160,132,0,Math.PI*2);g.clip();let r=flip?-111:111;
+  g.beginPath();b.track.forEach(([a,c],i)=>i?g.lineTo(160+r*a,160-r*c):g.moveTo(160+r*a,160-r*c));g.setLineDash([5,4]);g.strokeStyle='white';g.lineWidth=3;g.stroke();g.strokeStyle=teal;g.lineWidth=1.65;g.stroke();g.restore()}
+ function plot(){let c=$('deltaChart');if(!c||!track)return;const g=c.getContext('2d'),w=310,h=110;g.setTransform(2,0,0,2,0,0);g.fillStyle='#f3f8fb';g.fillRect(0,0,w,h);let peak=Math.max(.001,track.max||0),x=j=>8+j*294/(track.rows.length-1),y=v=>57-v*33/peak;
+  g.font='10px Microsoft YaHei, sans-serif';g.fillStyle='#59728a';g.fillText(`右 +${distance(peak)}`,9,15);g.fillText(`左 −${distance(peak)}`,9,103);g.strokeStyle='#bccdda';g.beginPath();g.moveTo(6,57);g.lineTo(304,57);g.stroke();g.strokeStyle=teal;g.lineWidth=1.9;g.beginPath();let last=false;
+  track.rows.forEach((v,j)=>{if(!val(v.lateral)){last=false;return}last?g.lineTo(x(j),y(v.lateral)):g.moveTo(x(j),y(v.lateral));last=true});g.stroke();g.lineWidth=1;g.strokeStyle='#275270';g.beginPath();g.moveTo(x(index),18);g.lineTo(x(index),95);g.stroke();let v=track.rows[index].lateral;if(val(v)){g.fillStyle=teal;g.beginPath();g.arc(x(index),y(v),3.5,0,Math.PI*2);g.fill()}
+ }
+ function position(){mark();if(!active||!track||!$('deltaHere'))return;const r=track.rows[index],p=active.path[index],shifted=val(r.lateral)&&r.width>0&&Math.abs(r.lateral)>=r.width/2;
+  html('deltaHere',`<div class="row spread"><b>${tm(p[2],true)}</b><small>${coord(p.slice(0,2))}</small></div><div class="grid2">${stat('中心线横向偏移',distance(r.lateral,true))}${stat('沿线到达时差',sec(r.lag))}</div>${shifted?hint('偏移已达到局部 OEM 半带宽。请用实际机位检查是否仍穿盘。','warn'):''}${kv([['同刻地面中心距',distance(r.same)],['轨道三维间距',distance(r.orbit[0])],['径向 R',distance(r.orbit[1],true)],['顺轨 T',distance(r.orbit[2],true)],['法向 N',distance(r.orbit[3],true)]])}${!r.nearest?'<div class="caption">此处无可靠的近邻线段，横向量留空。</div>':''}`);$('deltaSlide').value=index;plot()
+ }
+ function render(){updateButtons();inline();mark();if(tab!=='delta'||!active)return;const scroll=$('tabBody').scrollTop;let e=active,v=item();
+  let body=`<div class="row spread"><label class="check"><input type="checkbox" id="deltaSwitch" ${enabled?'checked':''}><b>叠加 TLE 虚线</b></label><button id="deltaOptions" class="plain">来源与更新</button></div>`;
+  if(!enabled)body+=hint('勾选后计算本条带对应的 TLE 中心线，不改变 OEM 结果。');else if(problem)body+=hint(esc(problem),'warn');else if(!track||!v)body+='<div class="empty"><span class="spinner"></span><br>正在传播两行根数…</div>';else{
+   const age=(e.start+e.end)/2-v.epoch,o=statusData.orbits[e.station];body+=`<div class="caption">${src(e.station)} · ${v.norad}<br>TLE 历元 ${stamp(v.epoch)}<br>OEM 生成 ${stamp(o.created)}<br>带段中点距 TLE 历元 ${hours(age)}（${age<0?'回推':'外推'}）</div>`;
+   const cautions=[];if(stale(e))cautions.push('TLE 历元距预报超过 48 小时');if(Math.abs(e.start-o.created)>172800)cautions.push('OEM 生成距预报超过 48 小时');if(db.result==='failed'||db.missing?.includes(e.station))cautions.push('TLE 更新未成功');if(cautions.length)body+=hint(cautions.join('；')+'，请复核。','warn');
+   body+=`<div class="row deltaKey"><i style="background:${color(e)}"></i>OEM 主线<i></i>TLE 参考线</div><div class="deltaSection" id="deltaHere"></div><canvas id="deltaChart" width="620" height="220" aria-label="横向偏差沿线变化"></canvas><input id="deltaSlide" type="range" min="0" max="${e.path.length-1}" value="${index}" aria-label="沿线偏差对照位置"><div class="caption">全段绝对横偏 · 中位 ${distance(track.median)} · 最大 ${distance(track.max)}<br>有效 ${track.n} / ${track.rows.length} 个采样点</div><div class="btnrow"><button id="zoomDelta">放大两线</button><button id="maxDelta" ${track.worst<0?'disabled':''}>跳至最大横偏</button></div><h3>机位对照</h3>${compareSite()}<div class="btnrow"><button id="deltaCSV">偏差 CSV</button><button id="deltaKML">双线 KML</button></div><div class="caption">均按 TLE − OEM。沿飞行方向看，横向右为正；沿线时差是最近线段的插值时差，正值表示 TLE 较晚。地面量受采样、地形及低仰角放大影响，机位结果以两次独立求解为准。差值不代表实际误差，不能据此判定已调相。</div>`
+  }
+  html('tabBody',body);$('tabBody').scrollTop=scroll;on('deltaOptions',dialog);$('deltaSwitch').onchange=x=>set(x.target.checked);if(!$('deltaSlide'))return;
+  const jump=i=>{index=Math.max(0,Math.min(track.rows.length-1,i));cursor();position()};$('deltaSlide').oninput=e=>jump(+e.target.value);$('deltaChart').onclick=x=>jump(Math.round((x.offsetX/$('deltaChart').clientWidth*310-8)*(track.rows.length-1)/294));on('maxDelta',()=>{jump(track.worst);zoom()});on('zoomDelta',zoom);if($('deltaSite'))on('deltaSite',()=>putSite(active.path[index].slice(0,2)));on('deltaCSV',csv);on('deltaKML',kml);position()
+ }
+ function zoom(){let p=active.path[index].slice(0,2),b=track.rows[index].nearest;if(innerWidth<=740){show('detail',false);layoutStatus()}map.invalidateSize();if(b)map.fitBounds([p,b],{padding:[78,100],maxZoom:17});else map.setView(p,12)}
+ function download(s,ext){let url=URL.createObjectURL(new Blob([s],{type:'application/octet-stream'})),a=document.createElement('a');a.href=url;a.download=`凌影_${active.station}_${active.id}_OEM-TLE.${ext}`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),4000)}
+ function csv(){const rows=['station,body,oem_id,tle_id,tle_epoch_utc,utc,oem_lat,oem_lon,tle_lat_same,tle_lon_same,same_ground_km,cross_right_km,nearest_lag_s,position_km,R_km,T_km,N_km,nearest_lat,nearest_lon'];track.rows.forEach((r,i)=>{let p=active.path[i],q=track.points[i],v=item();rows.push([active.station,active.body,active.version,v.id,new Date(v.epoch*1000).toISOString(),new Date(p[2]*1000).toISOString(),p[0],p[1],q?.[0],q?.[1],r.same,r.lateral,r.lag,...r.orbit,r.nearest?.[0],r.nearest?.[1]].join(','))});download('\ufeff'+rows.join('\r\n'),'csv')}
+ function kml(){const line=(name,c,p)=>`<Placemark><name>${name}</name><Style><LineStyle><color>ff${c}</color><width>3</width></LineStyle></Style><LineString><tessellate>1</tessellate><coordinates>${p.map(a=>a[1]+','+a[0]+',0').join(' ')}</coordinates></LineString></Placemark>`;download(`<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${active.station} · ${stamp(active.start)} UTC+8</name>${line('OEM '+active.version,active.body==='moon'?'b6601a':'0657cc',active.path)}${track.series.filter(a=>a.length>1).map(a=>line('SGP4 / TLE '+item().id+' · '+stamp(item().epoch)+' UTC+8','737b06',a)).join('')}</Document></kml>`,'kml')}
+ async function dialog(){try{await init()}catch(e){return toast(e.message)}
+  let cards=['ISS','CSS'].map(k=>{const v=db.items[k];return `<div class="source"><div class="row spread"><h3>${stName[k]} · ${k}</h3><span class="tag">${src(k)}</span></div>${v?`<div class="caption">NORAD ${v.norad} · ${v.id}<br>根数历元 <b>${stamp(v.epoch)}</b>　距今 ${hours(now()-v.epoch)}<br>OEM 生成 ${stamp(statusData.orbits[k].created)}</div><details><summary>查看原始两行根数</summary><pre class="rawTle">${esc(v.line1)}\n${esc(v.line2)}</pre></details>`:hint('暂无有效 TLE，可手动粘贴。','warn')}<details><summary>粘贴 ${k} 根数（保留空格）</summary><textarea id="raw${k}" class="rawTle" spellcheck="false" placeholder="1 ${k==='ISS'?'25544':'48274'}…&#10;2 ${k==='ISS'?'25544':'48274'}…"></textarea><button data-import="${k}">校验并采用</button></details>${manual(k)?`<button class="plain" data-restore="${k}">恢复公开版本</button>`:''}</div>`}).join('');
+  modal('精轨与 TLE 对照 · 北京时间',`<div class="row spread"><label class="check"><input id="tleEnable" type="checkbox" ${enabled?'checked':''}><b>选中凌越带后显示 TLE 虚线</b></label><button id="tleReload" class="primary">${web?'刷新站点快照':'检查最新 TLE'}</button></div>${hint(`${esc(msg())} · 最近检查 ${db.checked?stamp(db.checked):'—'}${db.result==='failed'&&db.success?'<br>最近成功 '+stamp(db.success):''}${db.missing?.length?'<br>本次缺失 '+db.missing.join(' / '):''}`,db.result==='failed'?'warn':'')}<p class="caption">${web?'站点约每 6 小时尝试更新。按钮读取最近部署快照，不会直接查询上游。':'启动后打开页面时检查，后续每 2 小时至多请求一次。'} <a href="https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=tle" target="_blank" rel="noopener">CelesTrak 官方根数 ↗</a></p>${cards}${hint('点击一条凌越带 →「偏差」查看两条中心线、轨道差和机位时差。OEM 始终是主预报，TLE 用 SGP4 独立传播。距 TLE 历元超过约 7 天不作对照。手动根数仅本次会话生效。')}`);
+  $('tleEnable').onchange=e=>set(e.target.checked);async function action(d){const buttons=all('#modalContent button');buttons.forEach(b=>b.disabled=true);txt('modalErr','正在校验…');try{await fetchState(d);clear();refresh();render();if(tab==='delta'&&site&&!detail)ensureSite();if($('modal').open&&$('tleReload'))dialog()}catch(e){modalError(e.message)}finally{buttons.forEach(b=>b.disabled=false)}}
+  on('tleReload',()=>action({action:'refresh'}));all('[data-import]').forEach(b=>b.onclick=()=>action({action:'import',station:b.dataset.import,raw:$('raw'+b.dataset.import).value}));all('[data-restore]').forEach(b=>b.onclick=()=>action({action:'restore',station:b.dataset.restore}))
+ }
+ async function auto(){try{await init();let old=db.items;if(!web&&db.http)return;if(!web&&now()-db.checked<7200)return;await fetchState({action:'refresh'});if(active&&old[active.station]?.id!==item()?.id){clear();refresh();render()}}catch{}}
+ function enter(){if(!active)return;refresh();render();if(tab==='delta'&&site&&!detail)ensureSite();else if(detail)siteChanged()}
+ function mapExport(e){if(!enabled||!e||e!==event||!track||!item())return null;return {series:track.series,epoch:item().epoch,id:item().id,station:e.station}}
+ on('tleHead',()=>statusData?dialog():toast('请稍候，星历仍在加载。')); setTimeout(auto,3000);setInterval(auto,web?21600000:7200000);updateButtons();
+ return {enter,clear,refresh,siteChanged,render,inline,mark,dialog,mapExport,csv,front:()=>overlay.eachLayer(layer=>layer.bringToFront())}
+})();
