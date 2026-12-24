@@ -1,0 +1,60 @@
+name: Lingying Pages and OEM refresh
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 1,7,13,19 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: lingying-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore last successfully published station data
+        uses: actions/cache/restore@v4
+        with:
+          path: .last-oem
+          key: oem-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: oem-v1-
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Rebuild JPL / IERS table and check CSS / ISS sources
+        shell: bash
+        run: |
+          set -eu
+          python -m pip install -q 'numpy<3' 'scipy<2' 'astropy>=6.1,<8' 'jplephem<3' 'requests<3' 'skyfield-data==7.0.0' --upgrade astropy-iers-data
+          python tools/refresh.py
+          mkdir -p .last-oem
+          cp docs/data/*.oem.gz .last-oem/
+      - uses: actions/cache/save@v4
+        with:
+          path: .last-oem
+          key: oem-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check static release
+        run: python tools/check.py
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Publish browser app
+        id: publish
+        uses: actions/deploy-pages@v4
